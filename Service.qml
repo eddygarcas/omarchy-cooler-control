@@ -9,7 +9,7 @@ import "Model.js" as Model
 // privilege; writes to pwm*/pwm*_enable are attempted unprivileged first
 // (a udev rule granting group write on those files makes that succeed) and
 // only escalate on failure. Escalation goes through ONE privileged helper
-// per shell session (see helperProcess): the first failed write starts it
+// per shell session (see root.helperProcess): the first failed write starts it
 // via pkexec, which prompts once, and every later write is handed to that
 // same helper over stdin, so the password is asked for once per session
 // rather than once per write -- org.freedesktop.policykit.exec caches no
@@ -184,22 +184,22 @@ QtObject {
     // reprompt for a password. Debounce so a same-sitting edit of all three
     // thresholds collapses into a single privileged write.
     if (zone.mode === "custom") {
-      thresholdApplyTimer.zoneKey = key
-      thresholdApplyTimer.restart()
+      root._thresholdApplyZoneKey = key
+      root.thresholdApplyTimer.restart()
     }
   }
 
   readonly property int thresholdApplyDebounceMs: 600
+  // Zone the pending debounced threshold write is for.
+  property string _thresholdApplyZoneKey: ""
   property Timer thresholdApplyTimer: Timer {
-    id: thresholdApplyTimer
-    property string zoneKey: ""
     interval: root.thresholdApplyDebounceMs
     repeat: false
     onTriggered: {
       // The mode can flip to auto inside the debounce window (drag a
       // threshold, then flip the switch); a duty write then would put the
       // header straight back into manual mode behind the user's back.
-      var zone = root.zoneByKey(zoneKey)
+      var zone = root.zoneByKey(root._thresholdApplyZoneKey)
       if (zone && zone.mode === "custom") root.applyDutyFor(zone)
     }
   }
@@ -357,8 +357,8 @@ QtObject {
   }
 
   function _scheduleIdentifyRevert(key) {
-    identifyRevertTimer.zoneKey = key
-    identifyRevertTimer.restart()
+    root._identifyRevertZoneKey = key
+    root.identifyRevertTimer.restart()
   }
 
   function _finishIdentify(key) {
@@ -379,9 +379,9 @@ QtObject {
     if (_writeBusy || _writeQueue.length === 0) return
     _writeBusy = true
     var item = _writeQueue.shift()
-    writeProcess.currentItem = item
-    writeProcess.command = _writeCommandFor(item)
-    writeProcess.running = true
+    root._writeCurrentItem = item
+    root.writeProcess.command = _writeCommandFor(item)
+    root.writeProcess.running = true
   }
 
   // A udev rule can grant a group write access to pwm*/pwm*_enable
@@ -420,9 +420,9 @@ QtObject {
 
   function _sendToHelper(item) {
     root._helperCurrent = { item: item, ops: root._helperOpsFor(item), sent: false, replies: 0, failed: false }
-    if (!helperProcess.running) {
+    if (!root.helperProcess.running) {
       root._helperReady = false
-      helperProcess.running = true   // pkexec prompts here, once
+      root.helperProcess.running = true   // pkexec prompts here, once
       return                          // ops go out on the "ready" line
     }
     if (root._helperReady) root._flushHelperOps()
@@ -433,7 +433,7 @@ QtObject {
     if (!cur || cur.sent) return
     cur.sent = true
     for (var i = 0; i < cur.ops.length; i++)
-      helperProcess.write(cur.ops[i][0] + "\t" + cur.ops[i][1] + "\n")
+      root.helperProcess.write(cur.ops[i][0] + "\t" + cur.ops[i][1] + "\n")
   }
 
   function _onHelperLine(line) {
@@ -479,7 +479,6 @@ QtObject {
   ].join("\n")
 
   property Process helperProcess: Process {
-    id: helperProcess
     running: false
     stdinEnabled: true
     command: [root._pkexecBin, root._bashBin, "-c", root._helperScript]
@@ -491,12 +490,12 @@ QtObject {
     if (detecting) return
     detecting = true
     detectError = ""
-    sensorsDetectProcess.running = true
+    root.sensorsDetectProcess.running = true
   }
 
   function runDetection() {
-    if (detectProcess.running) return
-    detectProcess.running = true
+    if (root.detectProcess.running) return
+    root.detectProcess.running = true
   }
 
   // The very first zone with no hwmon-reported label is guessed as the CPU
@@ -686,7 +685,6 @@ QtObject {
   // ----------------------------------------------------------- processes
 
   property Process detectProcess: Process {
-    id: detectProcess
     command: [root._shBin, "-c", root._detectScript]
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyDetection(text) }
     onExited: function(exitCode) { root.detecting = false }
@@ -698,17 +696,16 @@ QtObject {
   }
 
   // Serializes every privileged write (duty or enable-restore) one at a
-  // time. `currentItem` carries the queued item across to onExited so the
+  // time. `_writeCurrentItem` carries the queued item across to onExited so the
   // completion handler knows which zone to reconcile and whether the write
   // actually succeeded.
+  property var _writeCurrentItem: null
   property Process writeProcess: Process {
-    id: writeProcess
-    property var currentItem: null
     running: false
     command: []
     onExited: function(exitCode) {
-      var item = writeProcess.currentItem
-      writeProcess.currentItem = null
+      var item = root._writeCurrentItem
+      root._writeCurrentItem = null
       if (item && exitCode !== 0) {
         // Plain write refused (stock sysfs permissions) -- hand it to the
         // session helper, which completes it via _completeWrite.
@@ -745,16 +742,15 @@ QtObject {
 
   // Fires identifyDurationMs after a successful "identify" pulse write,
   // handing the zone back to its curve (or the board's own auto logic).
+  // Zone whose Identify burst the revert timer will end.
+  property string _identifyRevertZoneKey: ""
   property Timer identifyRevertTimer: Timer {
-    id: identifyRevertTimer
-    property string zoneKey: ""
     interval: root.identifyDurationMs
     repeat: false
-    onTriggered: root._finishIdentify(zoneKey)
+    onTriggered: root._finishIdentify(root._identifyRevertZoneKey)
   }
 
   property Process sensorsDetectProcess: Process {
-    id: sensorsDetectProcess
     running: false
     command: [root._pkexecBin, root._sensorsDetectBin, "--auto"]
     onExited: function(exitCode) {
