@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Shapes
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -223,25 +224,31 @@ Panel {
       bar: root.bar
       labelVisible: false
       hasVisualContent: true
-      fixedWidth: contentRow.implicitWidth + Style.space(16)
+      // Horizontal bar: icon and value side by side, content-width. Vertical
+      // (left/right) bar: the width is pinned to barSize, so the icon stacks
+      // above the value and the widget grows along the bar instead.
+      fixedWidth: root.vertical ? -1 : contentGrid.implicitWidth + Style.space(16)
+      fixedHeight: root.vertical ? contentGrid.implicitHeight + Style.space(10) : -1
       tooltipText: root.barTooltipText
       onPressed: function(b) { root.toggle() }
 
-      Row {
-        id: contentRow
+      Grid {
+        id: contentGrid
         anchors.centerIn: parent
-        spacing: Style.space(4)
+        columns: root.vertical ? 1 : 2
+        rowSpacing: Style.space(2)
+        columnSpacing: Style.space(4)
+        horizontalItemAlignment: Grid.AlignHCenter
+        verticalItemAlignment: Grid.AlignVCenter
 
         TemperatureIcon {
           visible: root.iconMode === "temp"
-          anchors.verticalCenter: parent.verticalCenter
           iconSize: Style.bar.iconCanvas * 0.8
           tint: root.bar.foreground
         }
 
         FanIcon {
           visible: root.iconMode === "speed"
-          anchors.verticalCenter: parent.verticalCenter
           iconSize: Style.bar.iconCanvas * 0.8
           tint: root.bar.foreground
           dutyPercent: 0 // static — this readout isn't a live spin gauge
@@ -249,13 +256,18 @@ Panel {
 
         Text {
           textFormat: Text.PlainText
-          anchors.verticalCenter: parent.verticalCenter
           text: root.iconMode === "temp"
             ? (root.cpuTemperature > 0 ? Math.round(root.cpuTemperature) + "°" : "--°")
             : Model.formatDuty(root.selectedZone ? root.selectedZone.duty : -1)
           color: root.bar.foreground
           font.family: root.bar.fontFamily
-          font.pixelSize: Style.bar.iconFont
+          // "100%" won't fit a 28px-wide vertical bar at the icon size;
+          // shrink to fit the bar's width there rather than overflow it.
+          width: root.vertical ? root.barSize - Style.space(4) : implicitWidth
+          horizontalAlignment: Text.AlignHCenter
+          fontSizeMode: root.vertical ? Text.HorizontalFit : Text.FixedSize
+          minimumPixelSize: 7
+          font.pixelSize: root.vertical ? Style.font.caption : Style.bar.iconFont
           font.bold: true
         }
       }
@@ -275,6 +287,9 @@ Panel {
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
+      // The catcher sees keys before its descendants; step aside while a
+      // fan-name field is being edited so typing isn't taken as navigation.
+      blocked: !!(keyCatcher.Window.activeFocusItem && keyCatcher.Window.activeFocusItem.isLabelField === true)
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
@@ -414,7 +429,7 @@ Panel {
             width: parent.width
             visible: root.detectError !== ""
             text: root.detectError
-            color: Color.urgent
+            color: Commons.Color.urgent
             font.family: root.bar.fontFamily
             font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
@@ -478,13 +493,14 @@ Panel {
             width: parent.width
             spacing: Style.space(8)
 
-            TextField {
+            LabelField {
               id: labelField
               Layout.fillWidth: true
               placeholderText: root.selectedZone ? root.selectedZone.autoLabel : ""
+              maxLength: Model.LABEL_MAX_LENGTH
               foreground: root.bar.foreground
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.bodySmall
+              fontFamily: root.bar.fontFamily
+              fontPixelSize: Style.font.bodySmall
               verticalPadding: Style.space(4)
 
               // `text` is deliberately not bound to the zone's label. Every
@@ -501,6 +517,7 @@ Panel {
               Component.onCompleted: text = savedLabel
               onSavedLabelChanged: if (!activeFocus) text = savedLabel
               onZoneKeyChanged: text = savedLabel
+              onCancelRequested: { text = savedLabel; keyCatcher.forceActiveFocus() }
               onEditingFinished: {
                 if (root.svc && root.selectedZone) root.svc.setLabel(root.selectedZone.key, text)
                 // Service trims the label; reflect that back even while the
@@ -545,7 +562,7 @@ Panel {
             history: root.tempHistory
             minValue: 20
             maxValue: 100
-            lineColor: Color.accent
+            lineColor: Commons.Color.accent
             foreground: root.bar.foreground
             currentLabel: Model.formatTemp(root.cpuTemperature)
             scaleLabel: root.expanded ? "CPU · LAST 3 MIN" : ""
@@ -557,8 +574,8 @@ Panel {
             Layout.preferredHeight: Style.space(96)
             value: root.selectedZone ? root.selectedZone.duty : 0
             caption: root.selectedZone ? Model.formatRpm(root.selectedZone.rpm) : ""
-            trackColor: Style.selectedFillFor(root.bar.foreground, Color.accent)
-            accentColor: Color.accent
+            trackColor: Style.selectedFillFor(root.bar.foreground, Commons.Color.accent)
+            accentColor: Commons.Color.accent
             foreground: root.bar.foreground
           }
         }
@@ -597,7 +614,7 @@ Panel {
               textFormat: Text.PlainText
               Layout.fillWidth: true
               text: root.zoneWarning(root.selectedZone)
-              color: Color.urgent
+              color: Commons.Color.urgent
               font.family: root.bar.fontFamily
               font.pixelSize: Style.font.caption
               wrapMode: Text.WordWrap
@@ -632,7 +649,7 @@ Panel {
               height: Style.space(96)
               thresholds: root.selectedZone || ({ quietC: 45, rampC: 65, fullC: 80 })
               currentTemp: root.cpuTemperature
-              lineColor: Color.accent
+              lineColor: Commons.Color.accent
               foreground: root.bar.foreground
               onMoved: function(which, temp) { if (root.selectedZone) root.commitThreshold(root.selectedZone.key, which, temp) }
             }
@@ -685,7 +702,7 @@ Panel {
   component FanIcon: Item {
     id: icon
     property real dutyPercent: 0
-    property color tint: Color.foreground
+    property color tint: Commons.Color.foreground
     property real iconSize: Style.font.icon
 
     width: iconSize
@@ -732,7 +749,7 @@ Panel {
   // dependency. Always static — the number next to it is the live reading.
   component TemperatureIcon: Item {
     id: tempIcon
-    property color tint: Color.foreground
+    property color tint: Commons.Color.foreground
     property real iconSize: Style.font.icon
 
     width: iconSize
@@ -784,8 +801,8 @@ Panel {
     property var history: []
     property real minValue: 0
     property real maxValue: 100
-    property color lineColor: Color.accent
-    property color foreground: Color.foreground
+    property color lineColor: Commons.Color.accent
+    property color foreground: Commons.Color.foreground
     property string currentLabel: ""   // top-right, accent: the live value
     property string scaleLabel: ""     // top-left, dim: what/which axis
 
@@ -883,8 +900,8 @@ Panel {
     property real value: 0
     property string caption: ""
     property color trackColor: Qt.rgba(1, 1, 1, 0.14)
-    property color accentColor: Color.accent
-    property color foreground: Color.foreground
+    property color accentColor: Commons.Color.accent
+    property color foreground: Commons.Color.foreground
 
     readonly property real dialStart: 135
     readonly property real dialSweep: 270
@@ -1030,8 +1047,8 @@ Panel {
     id: curve
     property var thresholds: ({ quietC: 45, rampC: 65, fullC: 80 })
     property real currentTemp: -1
-    property color lineColor: Color.accent
-    property color foreground: Color.foreground
+    property color lineColor: Commons.Color.accent
+    property color foreground: Commons.Color.foreground
     signal moved(string which, int temp)   // which: "quiet" | "ramp" | "full"
 
     readonly property real inset: Math.max(3, Style.space(4))
@@ -1232,8 +1249,8 @@ Panel {
       width: tipText.implicitWidth + Style.space(8)
       height: tipText.implicitHeight + Style.space(4)
       radius: Style.space(4)
-      color: Color.tooltip.background
-      border.color: Color.tooltip.border
+      color: Commons.Color.tooltip.background
+      border.color: Commons.Color.tooltip.border
       border.width: 1
       x: Math.max(0, Math.min(curve.width - width, hx - width / 2))
       y: hy - height - Style.space(10) < 0 ? hy + Style.space(10) : hy - height - Style.space(10)
@@ -1243,7 +1260,7 @@ Panel {
         textFormat: Text.PlainText
         anchors.centerIn: parent
         text: curve.handleLabels[handleTip.idx] + " · " + Model.formatTemp(curve.tempOf(handleTip.idx))
-        color: Color.tooltip.text
+        color: Commons.Color.tooltip.text
         font.pixelSize: Style.font.caption
         font.bold: true
       }
@@ -1348,9 +1365,9 @@ Panel {
     // cards are tiles on the panel, not chrome, and read better rounded.
     radius: root.cardRadius
     color: card.selected
-      ? Style.selectedFillFor(root.bar.foreground, Color.accent)
-      : Style.normalFillFor(root.bar.foreground, Color.accent)
-    borderSpec: Border.controlSpec(card.selected ? "hover-cursor" : "normal", root.bar.foreground, Color.accent)
+      ? Style.selectedFillFor(root.bar.foreground, Commons.Color.accent)
+      : Style.normalFillFor(root.bar.foreground, Commons.Color.accent)
+    borderSpec: Border.controlSpec(card.selected ? "hover-cursor" : "normal", root.bar.foreground, Commons.Color.accent)
 
     Behavior on color { ColorAnimation { duration: 120 } }
 
@@ -1383,15 +1400,16 @@ Panel {
           dutyPercent: card.fan.duty > 0 ? card.fan.duty : 0
         }
 
-        TextField {
+        LabelField {
           id: cardName
           Layout.fillWidth: true
           Layout.alignment: Qt.AlignVCenter
           placeholderText: card.fan.autoLabel
+          maxLength: Model.LABEL_MAX_LENGTH
           foreground: root.bar.foreground
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
+          fontFamily: root.bar.fontFamily
+          fontPixelSize: Style.font.subtitle
+          fontBold: true
           verticalPadding: Style.space(3)
 
           // Same rule as the compact view's name field: never bind `text`
@@ -1400,6 +1418,7 @@ Panel {
           Component.onCompleted: text = savedLabel
           onSavedLabelChanged: if (!activeFocus) text = savedLabel
           onActiveFocusChanged: if (activeFocus) card.focusZone()
+          onCancelRequested: { text = savedLabel; keyCatcher.forceActiveFocus() }
           onEditingFinished: {
             if (root.svc) root.svc.setLabel(card.zoneKey, text)
             text = savedLabel
@@ -1464,7 +1483,7 @@ Panel {
             : card.custom
               ? "Custom curve · " + Model.formatTemp(root.cpuTemperature) + " → " + Model.formatDuty(Model.dutyForTemperature(root.cpuTemperature > 0 ? root.cpuTemperature : Model.TEMP_MAX, card.fan))
               : "Auto — the board's own fan curve is in charge"
-        color: card.fan.identifying ? Color.accent : warning !== "" ? Color.urgent : Qt.darker(root.bar.foreground, 1.6)
+        color: card.fan.identifying ? Commons.Color.accent : warning !== "" ? Commons.Color.urgent : Qt.darker(root.bar.foreground, 1.6)
         font.family: root.bar.fontFamily
         font.pixelSize: Style.font.caption
         wrapMode: warning !== "" ? Text.WordWrap : Text.NoWrap
@@ -1478,7 +1497,7 @@ Panel {
         history: card.hasTach ? card.fan.rpmHistory : card.fan.dutyHistory
         minValue: 0
         maxValue: card.hasTach ? Model.historyCeiling(card.fan.rpmHistory, 500) : 100
-        lineColor: Color.accent
+        lineColor: Commons.Color.accent
         foreground: root.bar.foreground
         scaleLabel: card.hasTach
           ? ("≤ " + Math.round(maxValue).toLocaleString() + " RPM")
@@ -1502,7 +1521,7 @@ Panel {
           height: Style.space(80)
           thresholds: card.fan
           currentTemp: root.cpuTemperature
-          lineColor: Color.accent
+          lineColor: Commons.Color.accent
           foreground: root.bar.foreground
           onMoved: function(which, temp) { card.focusZone(); root.commitThreshold(card.zoneKey, which, temp) }
         }
@@ -1551,7 +1570,7 @@ Panel {
           text: root.zoneRetryLabel(card.fan)
           tooltipText: "Writes the mode the switch says to the fan controller again"
           fontSize: Style.font.caption
-          foreground: Color.urgent
+          foreground: Commons.Color.urgent
           fontFamily: root.bar.fontFamily
           bordered: true
           radius: height / 2
